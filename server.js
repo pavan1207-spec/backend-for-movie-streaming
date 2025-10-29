@@ -4,20 +4,30 @@ import cors from "cors";
 import fetch from "node-fetch";
 import jwt from "jsonwebtoken";
 import admin from "firebase-admin";
-import fs from "fs";
 import bcrypt from "bcryptjs";
 
 dotenv.config();
 
-
 // ---------- FIRESTORE INITIALIZATION ----------
-const serviceAccount = JSON.parse(
-  fs.readFileSync("./movie-streaming-full-stack-626b3b1c58db.json", "utf-8") // your downloaded key file
-);
+let serviceAccount;
 
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
-});
+try {
+  // Try to load Firebase credentials from environment variable (Render)
+  if (process.env.FIREBASE_KEY) {
+    serviceAccount = JSON.parse(process.env.FIREBASE_KEY);
+  } else {
+    // Fallback for local development (when .env file exists)
+    serviceAccount = JSON.parse(
+      fs.readFileSync("./movie-streaming-full-stack-626b3b1c58db.json", "utf-8")
+    );
+  }
+
+  admin.initializeApp({
+    credential: admin.credential.cert(serviceAccount),
+  });
+} catch (error) {
+  console.error("🔥 Firebase initialization failed:", error);
+}
 
 const db = admin.firestore();
 
@@ -33,45 +43,38 @@ const JWT_SECRET = process.env.JWT_SECRET || "supersecret";
 // ---------- AUTH ROUTES ----------
 app.post("/api/auth/signup", async (req, res) => {
   const { name, phone, email, password, confirmPassword } = req.body;
-  
-  // Validation
-  if (!name || !phone || !email || !password || !confirmPassword) {
+
+  if (!name || !phone || !email || !password || !confirmPassword)
     return res.json({ success: false, message: "All fields are required" });
-  }
 
-  if (password !== confirmPassword) {
+  if (password !== confirmPassword)
     return res.json({ success: false, message: "Passwords do not match" });
-  }
 
-  if (password.length < 6) {
+  if (password.length < 6)
     return res.json({ success: false, message: "Password must be at least 6 characters long" });
-  }
 
-  // Check if user already exists
   const usersRef = db.collection("users");
   const q = await usersRef.where("email", "==", email).get();
-  if (!q.empty) {
+  if (!q.empty)
     return res.json({ success: false, message: "User with this email already exists" });
-  }
 
   try {
-    // Hash the password
     const hashedPassword = await bcrypt.hash(password, 12);
 
     const newUser = {
       name,
       phone,
       email,
-      password: hashedPassword, // Store hashed password
+      password: hashedPassword,
       bucketlist: [],
       createdAt: new Date(),
     };
 
     const docRef = await usersRef.add(newUser);
-    return res.json({ 
-      success: true, 
-      message: "User created successfully", 
-      userId: docRef.id 
+    return res.json({
+      success: true,
+      message: "User created successfully",
+      userId: docRef.id,
     });
   } catch (error) {
     console.error("Signup error:", error);
@@ -88,31 +91,26 @@ app.post("/api/auth/login", async (req, res) => {
     const usersRef = db.collection("users");
     const q = await usersRef.where("email", "==", email).get();
 
-    if (q.empty) {
-      return res.json({ success: false, message: "Invalid credentials" });
-    }
+    if (q.empty) return res.json({ success: false, message: "Invalid credentials" });
 
     const doc = q.docs[0];
     const userData = doc.data();
-    
-    // Compare password using bcrypt
-    const isPasswordValid = await bcrypt.compare(password, userData.password);
-    
-    if (!isPasswordValid) {
-      return res.json({ success: false, message: "Invalid credentials" });
-    }
 
-    const user = { 
-      id: doc.id, 
+    const isPasswordValid = await bcrypt.compare(password, userData.password);
+    if (!isPasswordValid)
+      return res.json({ success: false, message: "Invalid credentials" });
+
+    const user = {
+      id: doc.id,
       name: userData.name,
       email: userData.email,
-      phone: userData.phone
+      phone: userData.phone,
     };
 
     const token = jwt.sign({ uid: doc.id, email: user.email }, JWT_SECRET, {
       expiresIn: "7d",
     });
-    
+
     return res.json({ success: true, token, user });
   } catch (error) {
     console.error("Login error:", error);
@@ -120,9 +118,7 @@ app.post("/api/auth/login", async (req, res) => {
   }
 });
 
-app.post("/api/auth/logout", authMiddleware, async (req, res) => {
-  // For JWT tokens, logout is typically handled client-side by removing the token
-  // But we can add server-side logic here if needed (like token blacklisting)
+app.post("/api/auth/logout", authMiddleware, (req, res) => {
   return res.json({ success: true, message: "Logged out successfully" });
 });
 
@@ -135,23 +131,21 @@ function authMiddleware(req, res, next) {
     const payload = jwt.verify(token, JWT_SECRET);
     req.user = payload;
     next();
-  } catch (e) {
+  } catch {
     return res.status(401).json({ message: "Invalid token" });
   }
 }
 
 // ---------- TMDB PROXY ROUTE ----------
 app.get("/api/tmdb/:category", async (req, res) => {
-  const category = req.params.category; // now_playing, popular, top_rated, upcoming
+  const category = req.params.category;
   try {
     let combined = { results: [] };
     for (let page = 1; page <= 5; page++) {
       const url = `https://api.themoviedb.org/3/movie/${category}?language=en-US&page=${page}&api_key=${TMDB_KEY}`;
       const r = await fetch(url);
       const j = await r.json();
-      if (j.results && Array.isArray(j.results)) {
-        combined.results.push(...j.results);
-      }
+      if (j.results && Array.isArray(j.results)) combined.results.push(...j.results);
     }
     return res.json(combined);
   } catch (err) {
@@ -205,9 +199,8 @@ app.delete("/api/bucketlist/:movieId", authMiddleware, async (req, res) => {
   const bucket = data.bucketlist || [];
   const updatedBucket = bucket.filter((m) => m.id !== movieId);
 
-  if (bucket.length === updatedBucket.length) {
+  if (bucket.length === updatedBucket.length)
     return res.status(404).json({ message: "Movie not found in bucketlist" });
-  }
 
   await usersRef.update({ bucketlist: updatedBucket });
   res.json({ message: "Movie removed from bucketlist", bucketlist: updatedBucket });
